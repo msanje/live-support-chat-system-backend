@@ -1,10 +1,10 @@
 export type Role = "admin" | "supervisor" | "agent" | "candidate";
 
-export type SupervisorSignup = {
+export type AgentSignup = {
   name: string;
   email: string;
   password: string;
-  role: "supervisor";
+  role: "agent";
   supervisorId: string;
 };
 
@@ -12,10 +12,10 @@ export type RegularSignup = {
   name: string;
   email: string;
   password: string;
-  role: Exclude<Role, "supervisor">;
+  role: Exclude<Role, "agent">;
 };
 
-export type SignUpRequestBody = SupervisorSignup | RegularSignup;
+export type SignUpRequestBody = AgentSignup | RegularSignup;
 
 export type LoginRequestBody = {
   email: string;

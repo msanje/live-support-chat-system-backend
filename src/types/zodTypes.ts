@@ -1,30 +1,29 @@
 import * as z from "zod";
 
-const Role = z.enum(["admin", "agent", "candidate"]);
+const Role = z.enum(["admin", "agent", "candidate", "supervisor"]);
 
-export const SuperVisorZodSchema = z.object({
+// VERIFY: Whether the updated zodSchema works fine
+const BaseUserSchema = z.object({
   name: z.string(),
-  email: z.email(),
+  email: z.string().email(),
   password: z.string(),
-  role: z.literal("supervisor"),
+});
+
+export const AgentZodSchema = BaseUserSchema.extend({
+  role: z.literal("agent"),
   supervisorId: z.string(),
 });
 
-export const UserZodSchemaTmp = SuperVisorZodSchema.omit({
-  role: true,
-  supervisorId: true,
-});
-
-export const UserZodSchema = UserZodSchemaTmp.extend({
-  role: Role,
+export const UserZodSchema = BaseUserSchema.extend({
+  role: Role.exclude(["agent"]),
 });
 
 export const SignupZodSchema = z.discriminatedUnion("role", [
-  SuperVisorZodSchema,
+  AgentZodSchema,
   UserZodSchema,
 ]);
 
 export const LoginZodSchema = z.object({
-  email: z.email(),
+  email: z.string().email(),
   password: z.string(),
 });

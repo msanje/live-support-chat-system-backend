@@ -1,17 +1,21 @@
 import express from "express";
 import "dotenv/config";
 import jwt from "jsonwebtoken";
-import { LoginZodSchema, UserZodSchema } from "./types/zodTypes";
+import { LoginZodSchema, SignupZodSchema } from "./types/zodTypes";
 import bcrypt from "bcrypt";
-import { User } from "./schema/mongoose";
+import { Conversation, User } from "./schema/mongoose";
 import {
+  AnalyticsData,
+  ConversationData,
+  ConversationResponse,
   LoginResponse,
   MeData,
   MeResponse,
   SignupResponse,
 } from "./types/http/response";
 import { LoginRequestBody, SignUpRequestBody } from "./types/http/request";
-import { MongooseError } from "mongoose";
+import { connectToDB } from "./db";
+import { getTotalAgents, getTotalConversations } from "./helpers";
 
 interface AuthTokenPayload extends jwt.JwtPayload {
   exp: number;
@@ -21,7 +25,7 @@ interface AuthTokenPayload extends jwt.JwtPayload {
 
 const app = express();
 const PORT = 3000;
-const DB_URL = process.env.MONGODB_URL;
+export const DB_URL = process.env.MONGODB_URL;
 const secret = process.env.SECRET_KEY;
 
 const saltRounds = 10;
@@ -32,9 +36,13 @@ if (!DB_URL) {
   console.log("DB_URL doesn't exist");
 }
 
+connectToDB();
+
 app.post("/auth/signup", async (req, res) => {
   const body: SignUpRequestBody = req.body;
   const { name, email, password, role } = body;
+
+  console.log("logs: ", name, email, password, role);
 
   if (!name || !email || !password || !role) {
     const response: SignupResponse = {
@@ -47,12 +55,12 @@ app.post("/auth/signup", async (req, res) => {
 
   let supervisorId: string | undefined;
 
-  if (role === "supervisor") {
+  if (role === "agent") {
     supervisorId = body.supervisorId;
   }
 
   try {
-    UserZodSchema.parse({
+    SignupZodSchema.parse({
       name,
       email,
       password,
@@ -73,35 +81,44 @@ app.post("/auth/signup", async (req, res) => {
     bcrypt.genSaltSync(saltRounds),
   );
 
-  const user = await User.create({
-    name,
-    email,
-    password: hash_password,
-    role,
-    ...(supervisorId && { supervisorId }),
-  });
+  try {
+    const user = await User.create({
+      name,
+      email,
+      password: hash_password,
+      role,
+      ...(supervisorId && { supervisorId }),
+    });
 
-  if (!user || !user.name || !user.email) {
+    if (!user || !user.name || !user.email) {
+      const response: SignupResponse = {
+        success: false,
+        error: "Unable to create user",
+      };
+
+      return res.status(500).json(response);
+    }
+
     const response: SignupResponse = {
-      success: false,
-      error: "Unable to create user",
+      success: true,
+      data: {
+        _id: user._id.toString(),
+        name: user.name,
+        email: user.email,
+        role: user.role,
+      },
     };
 
-    return res.status(500).json(response);
+    res.json(response);
+  } catch (error) {
+    console.error("DB error: ", error);
+
+    return res.status(500).send({
+      success: false,
+      // error: "Database operation failed",
+      error: error,
+    });
   }
-
-  // ATHERE:
-  const response: SignupResponse = {
-    success: true,
-    data: {
-      _id: user._id.toString(),
-      name: user.name,
-      email: user.email,
-      role: user.role,
-    },
-  };
-
-  res.json(response);
 });
 
 app.post("/auth/login", async (req, res) => {
@@ -205,9 +222,6 @@ app.get("/auth/me", async (req, res) => {
     return res.status(401).send("Invalid or expired token.");
   }
 
-  // ATHERE: All good so far.
-
-  // VERIFY: is it safe to store email in the jwt_token
   const email = payload.email;
 
   const user = await User.findOne(
@@ -218,7 +232,6 @@ app.get("/auth/me", async (req, res) => {
   if (!user) {
     const response: MeResponse = {
       success: false,
-      // FIX: Pass better string
       error: "User not found",
     };
 
@@ -240,24 +253,230 @@ app.get("/auth/me", async (req, res) => {
   return res.json(response);
 });
 
-app.post("/conversations", (req, res) => {
-  res.send("");
+app.post("/conversations", async (req, res) => {
+  // VERIFY: Let's assume that we are also going to get the candidateId is also going to come from the body.
+  // Because it's made required in the model schema
+  const { candidateId, supervisorId } = req.body;
+
+  if (!candidateId || !supervisorId) {
+    const response: ConversationResponse = {
+      success: false,
+      error: "candidateId or supervisorId is missing",
+    };
+
+    return res.status(400).send(response);
+  }
+
+  const conversation = await Conversation.create({
+    candidateId: candidateId,
+    supervisorId,
+    status: "open",
+  });
+
+  if (!conversation || !conversation.supervisorId) {
+    const response: SignupResponse = {
+      success: false,
+      error: "Unable to create conversation",
+    };
+
+    return res.status(500).json(response);
+  }
+
+  const conversationData: ConversationData = {
+    _id: conversation._id.toString(),
+    status: conversation.status,
+    supervisorId: conversation.supervisorId.toString(),
+  };
+
+  const response: ConversationResponse = {
+    success: true,
+    data: conversationData,
+  };
+
+  res.send(response);
 });
 
-app.post("/conversations/:id/assign", (req, res) => {
-  res.send("");
+app.post("/conversations/:id/assign", async (req, res) => {
+  const obj = req.params;
+  const conversationId = obj.id;
+  const { agentId } = req.body;
+
+  try {
+    const conversation = await Conversation.findOne({
+      _id: conversationId,
+    });
+
+    if (!conversation) {
+      const response = {
+        success: false,
+        error: "Conversation not found",
+      };
+
+      return res.status(400).send(response);
+    }
+  } catch (error) {
+    console.error("DB error: ", error);
+
+    return res.status(500).send({
+      success: false,
+      error: "Database operation failed",
+    });
+  }
+
+  const updatedConversation = await Conversation.findOneAndUpdate(
+    {
+      _id: conversationId,
+    },
+    {
+      agentId: agentId,
+    },
+  );
+
+  if (
+    !updatedConversation ||
+    !updatedConversation.agentId ||
+    !updatedConversation.supervisorId
+  ) {
+    const response = {
+      success: false,
+      error: "Failed to update",
+    };
+
+    return res.status(400).send(response);
+  }
+
+  const responseData = {
+    conversationId: updatedConversation.id.toString(),
+    agentId: updatedConversation.agentId,
+    supervisorId: updatedConversation.supervisorId,
+  };
+
+  const response = {
+    success: true,
+    data: responseData,
+  };
+
+  return res.send(response);
 });
 
-app.get("/conversations/:id", (req, res) => {
-  res.send();
+app.get("/conversations/:id", async (req, res) => {
+  const obj = req.params;
+  const conversationId = obj.id;
+
+  const conversation = await Conversation.findOne({
+    _id: conversationId,
+  });
+
+  res.send(conversation);
 });
 
-app.get("/conversations/:id/close", (req, res) => {
-  res.send();
+app.get("/conversations/:id/close", async (req, res) => {
+  const obj = req.params;
+  const conversationId = obj.id;
+
+  // TODO:
+  // NOTE: Admin and supervisor only
+  // - Admin can close all the conversation
+  // - Conversation status must be "open" before closing return 400 if status mismatch
+  // - This is the case if agent didn't join the chat
+
+  try {
+    const updatedConversation = await Conversation.findOneAndUpdate(
+      {
+        _id: conversationId,
+      },
+      {
+        status: "closed",
+      },
+    );
+
+    if (!updatedConversation) {
+      throw new Error("Close failed");
+    }
+
+    // FIX: First request returns status open. second returns closed
+    const response = {
+      success: true,
+      data: {
+        conversationId: updatedConversation._id,
+        status: updatedConversation.status,
+      },
+    };
+
+    res.status(200).json(response);
+  } catch (error) {
+    const response = {
+      success: false,
+      error: "Failed to close the conversation",
+    };
+
+    res.send(response);
+  }
 });
 
-app.get("/admin/analytics", (req, res) => {
-  res.send("");
+app.get("/admin/analytics", async (req, res) => {
+  // NOTE: Admin only
+  // Q: How should this ideally work ?
+
+  const superVisors = await User.find({
+    role: "supervisor",
+  });
+
+  if (superVisors.length === 0) {
+    const response = {
+      success: false,
+      error: "Supervisor not found",
+    };
+
+    return res.status(404).json(response);
+  }
+
+  const agents = await User.find({
+    role: "agent",
+  });
+
+  if (agents.length === 0) {
+    const response = {
+      success: false,
+      error: "Agent not found",
+    };
+
+    return res.status(404).json(response);
+  }
+
+  const conversations = await Conversation.find();
+
+  if (conversations.length === 0) {
+    const response = {
+      success: false,
+      error: "Conversation not found",
+    };
+
+    return res.status(404).json(response);
+  }
+
+  const analyticsData: AnalyticsData[] = [];
+
+  // ATHERE:
+  superVisors.map((supervisor) => {
+    analyticsData.push({
+      supervisorId: supervisor._id.toString(),
+      supervisorName: supervisor.name,
+      // VERIFY: These two need work
+      agents: getTotalAgents(agents, supervisor._id.toString()),
+      conversationsHandled: getTotalConversations(
+        conversations,
+        supervisor._id.toString(),
+      ),
+    });
+  });
+
+  const response = {
+    success: true,
+    data: analyticsData,
+  };
+
+  res.json(response);
 });
 
 app.listen(PORT, () => {

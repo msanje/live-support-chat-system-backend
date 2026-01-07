@@ -30,8 +30,25 @@ export type MeData = {
   role: Role;
 };
 
+export type ConversationData = {
+  _id: string;
+  status: string;
+  supervisorId: string;
+};
+
+export type AnalyticsData = {
+  supervisorId: string;
+  supervisorName: string;
+  agents: number;
+  conversationsHandled: number;
+};
+
 export type SignupResponse = Response<SignupData>;
 
 export type LoginResponse = Response<LoginData>;
 
 export type MeResponse = Response<MeData>;
+
+export type ConversationResponse = Response<ConversationData>;
+
+export type AnalyticsResponse = Response<AnalyticsData>;
