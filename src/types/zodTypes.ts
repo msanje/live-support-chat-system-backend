@@ -1,7 +1,5 @@
 import * as z from "zod";
 
-// Q: What different types should exist for the end application ?
-
 const Role = z.enum(["admin", "agent", "candidate"]);
 
 export const SuperVisorZodSchema = z.object({

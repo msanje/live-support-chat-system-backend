@@ -12,12 +12,12 @@ export type RegularSignup = {
   name: string;
   email: string;
   password: string;
-  role: Exclude<Role, "superVisor">;
+  role: Exclude<Role, "supervisor">;
 };
 
-export type SignUp = SupervisorSignup | RegularSignup;
+export type SignUpRequestBody = SupervisorSignup | RegularSignup;
 
-export type Login = {
+export type LoginRequestBody = {
   email: string;
   password: string;
 };
