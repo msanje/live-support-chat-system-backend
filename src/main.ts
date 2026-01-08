@@ -18,6 +18,7 @@ import { connectToDB } from "./db";
 import { getTotalAgents, getTotalConversations } from "./helpers";
 import http from "http";
 import { WebSocketServer } from "ws";
+import { parse } from "url";
 
 interface AuthTokenPayload extends jwt.JwtPayload {
   exp: number;
@@ -46,7 +47,22 @@ app.get("/", (req, res) => {
 
 const wss = new WebSocketServer({ server });
 
-wss.on("connection", (ws) => {
+wss.on("connection", (ws, req) => {
+  if (!req.url) {
+    ws.close(1008, "Missing URL");
+    return;
+  }
+
+  const { query } = parse(req.url, true);
+
+  console.log("query: ", query);
+
+  const userId = query.userId;
+  const role = query.role;
+
+  console.log("userId: ", userId);
+  console.log("role: ", role);
+
   ws.send("Hello WS");
 });
 
