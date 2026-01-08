@@ -16,6 +16,8 @@ import {
 import { LoginRequestBody, SignUpRequestBody } from "./types/http/request";
 import { connectToDB } from "./db";
 import { getTotalAgents, getTotalConversations } from "./helpers";
+import http from "http";
+import { WebSocketServer } from "ws";
 
 interface AuthTokenPayload extends jwt.JwtPayload {
   exp: number;
@@ -27,7 +29,7 @@ const app = express();
 const PORT = 3000;
 export const DB_URL = process.env.MONGODB_URL;
 const secret = process.env.SECRET_KEY;
-
+const server = http.createServer(app);
 const saltRounds = 10;
 
 app.use(express.json());
@@ -37,6 +39,16 @@ if (!DB_URL) {
 }
 
 connectToDB();
+
+app.get("/", (req, res) => {
+  res.send("Hello HTTP");
+});
+
+const wss = new WebSocketServer({ server });
+
+wss.on("connection", (ws) => {
+  ws.send("Hello WS");
+});
 
 app.post("/auth/signup", async (req, res) => {
   const body: SignUpRequestBody = req.body;
@@ -479,6 +491,10 @@ app.get("/admin/analytics", async (req, res) => {
   res.json(response);
 });
 
-app.listen(PORT, () => {
-  console.log(`App listening on port ${PORT}`);
+// app.listen(PORT, () => {
+//   console.log(`App listening on port ${PORT}`);
+// });
+
+server.listen(PORT, () => {
+  console.log(`Server listening on port ${PORT}`);
 });
