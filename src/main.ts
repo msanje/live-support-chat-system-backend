@@ -17,7 +17,7 @@ import { LoginRequestBody, SignUpRequestBody } from "./types/http/request";
 import { connectToDB } from "./db";
 import { getTotalAgents, getTotalConversations } from "./helpers";
 import http from "http";
-import { WebSocketServer } from "ws";
+import { WebSocketServer, WebSocket } from "ws";
 import { parse } from "url";
 
 interface AuthTokenPayload extends jwt.JwtPayload {
@@ -47,21 +47,26 @@ app.get("/", (req, res) => {
 
 const wss = new WebSocketServer({ server });
 
-wss.on("connection", (ws, req) => {
+wss.on("connection", (ws: WebSocket, req) => {
   if (!req.url) {
     ws.close(1008, "Missing URL");
     return;
   }
 
+  // TODO: Encode on the client side and decode here.
   const { query } = parse(req.url, true);
 
-  console.log("query: ", query);
+  // VERIFY: this should always be a string
+  const userId = query.userId as string;
+  const role = query.role as string;
 
-  const userId = query.userId;
-  const role = query.role;
+  ws.user = {
+    userId: userId,
+    role: role,
+  };
 
-  console.log("userId: ", userId);
-  console.log("role: ", role);
+  console.log("ws.user: ", ws.user);
+  ws.rooms = new Set();
 
   ws.send("Hello WS");
 });
