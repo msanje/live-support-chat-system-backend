@@ -308,13 +308,58 @@ app.post("/auth/signup", async (req, res) => {
   );
 
   try {
-    const user = await User.create({
-      name,
-      email,
-      password: hash_password,
-      role,
-      ...(supervisorId && { supervisorId }),
-    });
+    const exists = !!(await User.findOne({
+      $or: [{ name }, { email }],
+    }));
+
+    if (exists) {
+      return res.status(409).json({
+        success: "false",
+        error: "Email or name already exists",
+      });
+    }
+
+    // FIX: Without supervisorId in the db should not be able to create agent user for role agent.
+    let user;
+
+    if (role === "agent") {
+      if (!supervisorId) {
+        const response = {
+          success: false,
+          error: "supervisorId required",
+        };
+
+        return res.status(400).json(response);
+      }
+
+      const exists = !!(await User.findOne({
+        _id: supervisorId,
+      }));
+
+      console.log("exists: ", exists);
+
+      if (!exists) {
+        return res.status(404).json({
+          success: false,
+          error: "Supervisor not found",
+        });
+      }
+
+      user = await User.create({
+        name,
+        email,
+        password: hash_password,
+        role,
+        supervisorId: supervisorId,
+      });
+    } else {
+      user = await User.create({
+        name,
+        email,
+        password: hash_password,
+        role,
+      });
+    }
 
     if (!user || !user.name || !user.email) {
       const response: SignupResponse = {
