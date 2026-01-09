@@ -133,27 +133,134 @@ wss.on("connection", async (ws: WebSocket, req) => {
     rooms[`conversation:${conversation._id.toString()}`] = new Set();
   });
 
-  ws.onmessage = (event) => {
+  ws.onmessage = async (event) => {
     const msg = JSON.parse(event.data as string);
 
     if (!ws.user?.userId) {
       return;
     }
 
-    conversations.map((conversation) => {
-      conversationMessages[conversation._id.toString()]?.push(msg);
-      const key = `conversation:${conversation._id.toString()}`;
+    if (event.type === "JOIN_CONVERSATION") {
+      // Q: What's supposed to be happening here and how ?
+      // VERIFY: Can i reuse msg from above here ?
 
-      rooms[key] ??= new Set();
-      rooms[key].add(ws);
+      if (role === "candidate") {
+        const userId = ws.user.userId;
+        const conversationId = msg.data.conversationId;
 
-      // VERIFY: This is the behavior we want.
-      // RIGHT NOW supervisor is connected his message is reaching all the conversation he's a part of
-      // Because candidate can only exist in one conversation at a time this will work.
-      rooms[key]?.forEach((socket) => {
-        socket.send(JSON.stringify(msg));
-      });
-    });
+        const conversation = conversations.find(
+          (conv) => conv._id.toString() === conversationId,
+        );
+
+        // Q: Is this conversation the right way to check ownership ?
+        if (
+          conversation !== null &&
+          conversation !== undefined &&
+          conversation[field] !== null &&
+          conversation[field] !== undefined
+        ) {
+          if (conversation && conversation[field]._id.toString() === userId) {
+            const key = `conversation:${conversationId.toString()}`;
+
+            // create room if not exists
+            rooms[key] ??= new Set();
+            rooms[key].add(ws);
+
+            rooms[key]?.forEach((socket) => {
+              socket.send(JSON.stringify(msg));
+            });
+
+            conversationMessages[conversation._id.toString()]?.push(msg);
+          } else {
+            const errorMsg = {
+              event: "ERROR",
+              data: {
+                message: "Not allowed to access this conversation",
+              },
+            };
+
+            ws.send(JSON.stringify(errorMsg));
+          }
+        }
+      } else if (role === "agent") {
+        // Verify the agent is assigned to the conversation else error with not allowed messages
+        const agentId = ws.user.userId;
+        const conversationId = msg.data.conversationId;
+
+        const conversation = conversations.find(
+          (conv) => conv._id.toString() === conversationId,
+        );
+
+        if (
+          conversation !== null &&
+          conversation !== undefined &&
+          conversation.agentId !== null &&
+          conversation.agentId !== undefined
+        ) {
+          if (conversation.agentId.toString() === agentId) {
+            const updatedConversation = await Conversation.findOneAndUpdate(
+              {
+                _id: conversationId,
+              },
+              {
+                status: "assigned",
+              },
+            );
+
+            if (!updatedConversation) {
+              const errorMsg = {
+                event: "ERROR",
+                data: {
+                  message: "Status update failed",
+                },
+              };
+
+              ws.send(JSON.stringify(errorMsg));
+              return;
+            }
+
+            const response = {
+              event: "JOINED_CONVERSATION",
+              data: {
+                conversationId: updatedConversation._id.toString(),
+                status: updatedConversation.status,
+              },
+            };
+
+            ws.send(JSON.stringify(response));
+          } else {
+            const errorMsg = {
+              event: "ERROR",
+              data: {
+                message: "Not allowed to access this conversation",
+              },
+            };
+
+            ws.send(JSON.stringify(errorMsg));
+          }
+        }
+
+        // Update conversation status to "assigned" in database
+        // Create room if not exists
+        // Add socket to room
+        // Initialize in-memory message array if not exists
+      } else {
+        const errorMsg = {
+          success: false,
+          error: "Forbidden, insufficient permissions",
+        };
+
+        ws.send(JSON.stringify(errorMsg));
+      }
+    } else if (event.type === "SEND_MESSAGE") {
+      // Q: What's supposed to be happening here and how ?
+    } else if (event.type === "LEAVE_CONVERSATION") {
+      // Q: What's supposed to be happening here and how ?
+    } else if (event.type === "CLOSE_CONVERSATION") {
+      // Q: What's supposed to be happening here and how ?
+    } else if (event.type === "NEW_MESSAGE") {
+      // Q: What's supposed to be happening here and how ?
+    }
   };
 
   ws.send("Hello WS");
@@ -577,7 +684,6 @@ app.get("/admin/analytics", async (req, res) => {
     analyticsData.push({
       supervisorId: supervisor._id.toString(),
       supervisorName: supervisor.name,
-      // VERIFY: These two need work
       agents: getTotalAgents(agents, supervisor._id.toString()),
       conversationsHandled: getTotalConversations(
         conversations,
