@@ -19,6 +19,8 @@ import { getTotalAgents, getTotalConversations } from "./helpers";
 import http from "http";
 import { WebSocketServer, WebSocket } from "ws";
 import { parse } from "url";
+import { ConversationMsgs } from "./types/conversationMessage";
+import { handleMessage } from "./handler/handleMessage";
 
 interface AuthTokenPayload extends jwt.JwtPayload {
   exp: number;
@@ -47,26 +49,112 @@ app.get("/", (req, res) => {
 
 const wss = new WebSocketServer({ server });
 
-wss.on("connection", (ws: WebSocket, req) => {
+wss.on("connection", async (ws: WebSocket, req) => {
   if (!req.url) {
     ws.close(1008, "Missing URL");
     return;
   }
 
-  // TODO: Encode on the client side and decode here.
   const { query } = parse(req.url, true);
+  const token = query.token as string;
 
-  // VERIFY: this should always be a string
-  const userId = query.userId as string;
-  const role = query.role as string;
+  if (!token) {
+    ws.close(1008, "Invalid or expired token.");
+    return;
+  }
+
+  if (!secret) {
+    throw new Error("SECRET_KEY missing");
+  }
+
+  let decoded_jwt: jwt.JwtPayload;
+
+  try {
+    const decoded = jwt.verify(token, secret);
+
+    if (typeof decoded === "string") {
+      throw new Error("Invalid token payload");
+    }
+
+    decoded_jwt = decoded;
+  } catch (error) {
+    ws.close(1008, "Invalid or expired token.");
+    return;
+  }
+
+  const payload = decoded_jwt as AuthTokenPayload;
+
+  if (!payload) {
+    ws.close(1008, "Invalid or expired token.");
+    return;
+  }
+
+  const email = payload.email;
+
+  const user = await User.findOne(
+    { email: email },
+    { _id: 1, name: 1, email: 1, role: 1 },
+  );
+
+  if (!user) {
+    ws.close(1008, "User not found");
+    return;
+  }
+
+  const userId = user._id.toString();
+  const role = user.role;
 
   ws.user = {
     userId: userId,
     role: role,
   };
 
-  console.log("ws.user: ", ws.user);
+  const field =
+    role === "supervisor"
+      ? "supervisorId"
+      : role === "agent"
+        ? "agentId"
+        : "candidateId";
+
+  const conversations = await Conversation.find({
+    [field]: userId,
+  });
+
+  // rooms this socket has joined
   ws.rooms = new Set();
+
+  const rooms: Record<string, Set<WebSocket>> = {};
+
+  const conversationMessages: ConversationMsgs = {};
+
+  // SOTP:
+
+  conversations.map((conversation) => {
+    rooms[`conversation:${conversation._id.toString()}`] = new Set();
+  });
+
+  ws.onmessage = (event) => {
+    const msg = JSON.parse(event.data as string);
+
+    if (!ws.user?.userId) {
+      return;
+    }
+
+    conversations.map((conversation) => {
+      conversationMessages[conversation._id.toString()]?.push(msg);
+      const key = `conversation:${conversation._id.toString()}`;
+
+      rooms[key] ??= new Set();
+      rooms[key].add(ws);
+
+      // VERIFY: This is the behavior we want.
+      // RIGHT NOW supervisor is connected his message is reaching all the conversation he's a part of
+      // Because candidate can only exist in one conversation at a time this will work.
+      rooms[key]?.forEach((socket) => {
+        socket.send(JSON.stringify(msg));
+      });
+    });
+  };
 
   ws.send("Hello WS");
 });
@@ -74,8 +162,6 @@ wss.on("connection", (ws: WebSocket, req) => {
 app.post("/auth/signup", async (req, res) => {
   const body: SignUpRequestBody = req.body;
   const { name, email, password, role } = body;
-
-  console.log("logs: ", name, email, password, role);
 
   if (!name || !email || !password || !role) {
     const response: SignupResponse = {
@@ -448,9 +534,6 @@ app.get("/conversations/:id/close", async (req, res) => {
 });
 
 app.get("/admin/analytics", async (req, res) => {
-  // NOTE: Admin only
-  // Q: How should this ideally work ?
-
   const superVisors = await User.find({
     role: "supervisor",
   });
@@ -490,7 +573,6 @@ app.get("/admin/analytics", async (req, res) => {
 
   const analyticsData: AnalyticsData[] = [];
 
-  // ATHERE:
   superVisors.map((supervisor) => {
     analyticsData.push({
       supervisorId: supervisor._id.toString(),
@@ -511,10 +593,6 @@ app.get("/admin/analytics", async (req, res) => {
 
   res.json(response);
 });
-
-// app.listen(PORT, () => {
-//   console.log(`App listening on port ${PORT}`);
-// });
 
 server.listen(PORT, () => {
   console.log(`Server listening on port ${PORT}`);
