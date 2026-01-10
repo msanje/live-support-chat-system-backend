@@ -426,8 +426,8 @@ app.post("/auth/login", async (req, res) => {
 
   const jwt_token = jwt.sign(
     {
-      exp: Math.floor(Date.now() / 1000) + 60 * 60,
-      email,
+      userId: user._id.toString(),
+      role: user.role,
     },
     secret,
   );
@@ -493,10 +493,10 @@ app.get("/auth/me", async (req, res) => {
     return res.status(401).send("Invalid or expired token.");
   }
 
-  const email = payload.email;
+  const userId = payload.userId;
 
   const user = await User.findOne(
-    { email: email },
+    { _id: userId },
     { _id: 1, name: 1, email: 1, role: 1 },
   );
 
@@ -538,112 +538,310 @@ app.post("/conversations", async (req, res) => {
     return res.status(400).send(response);
   }
 
-  const conversation = await Conversation.create({
+  const exists = !!(await Conversation.exists({
     candidateId: candidateId,
-    supervisorId,
-    status: "open",
-  });
+  }));
 
-  if (!conversation || !conversation.supervisorId) {
-    const response: SignupResponse = {
-      success: false,
-      error: "Unable to create conversation",
+  if (!exists) {
+    const conversation = await Conversation.create({
+      candidateId: candidateId,
+      supervisorId,
+      status: "open",
+    });
+
+    if (!conversation || !conversation.supervisorId) {
+      const response: SignupResponse = {
+        success: false,
+        error: "Unable to create conversation",
+      };
+
+      return res.status(500).json(response);
+    }
+
+    const conversationData: ConversationData = {
+      _id: conversation._id.toString(),
+      status: conversation.status,
+      supervisorId: conversation.supervisorId.toString(),
     };
 
-    return res.status(500).json(response);
+    const response: ConversationResponse = {
+      success: true,
+      data: conversationData,
+    };
+
+    res.send(response);
+  } else {
+    return res.status(409).send({
+      success: false,
+      error: "Candidate already has an active conversation",
+    });
   }
-
-  const conversationData: ConversationData = {
-    _id: conversation._id.toString(),
-    status: conversation.status,
-    supervisorId: conversation.supervisorId.toString(),
-  };
-
-  const response: ConversationResponse = {
-    success: true,
-    data: conversationData,
-  };
-
-  res.send(response);
 });
 
 app.post("/conversations/:id/assign", async (req, res) => {
+  const authHeader = req.headers.authorization;
+
+  if (!authHeader) {
+    const response: MeResponse = {
+      success: false,
+      error: "Unauthorized, token missing or invalid",
+    };
+
+    res.status(401).send(response);
+    return;
+  }
+
+  if (!secret) {
+    throw new Error("SECRET_KEY missing");
+  }
+
+  const token = authHeader.split(" ")[1];
+  let decoded_jwt: jwt.JwtPayload;
+
+  if (!token) {
+    const response: MeResponse = {
+      success: false,
+      error: "Unauthorized, token missing or invalid",
+    };
+
+    return res.status(401).send(response);
+  }
+
+  try {
+    const decoded = jwt.verify(token, secret);
+
+    if (typeof decoded === "string") {
+      throw new Error("Invalid token payload");
+    }
+
+    decoded_jwt = decoded;
+  } catch (error) {
+    return res.status(401).send("Invalid or expired token.");
+  }
+
+  const payload = decoded_jwt as AuthTokenPayload;
+
+  if (!payload) {
+    return res.status(401).send("Invalid or expired token.");
+  }
+
+  const role = payload.role;
+
   const obj = req.params;
   const conversationId = obj.id;
   const { agentId } = req.body;
 
-  try {
-    const conversation = await Conversation.findOne({
-      _id: conversationId,
-    });
+  if (role === "supervisor") {
+    try {
+      const conversation = await Conversation.findOne({
+        _id: conversationId,
+      });
 
-    if (!conversation) {
+      if (!conversation) {
+        const response = {
+          success: false,
+          error: "Conversation not found",
+        };
+
+        return res.status(400).send(response);
+      }
+    } catch (error) {
+      console.error("DB error: ", error);
+
+      return res.status(500).send({
+        success: false,
+        error: "Database operation failed",
+      });
+    }
+
+    const updatedConversation = await Conversation.findOneAndUpdate(
+      {
+        _id: conversationId,
+      },
+      {
+        agentId: agentId,
+      },
+      { new: true },
+    );
+
+    if (
+      !updatedConversation ||
+      !updatedConversation.agentId ||
+      !updatedConversation.supervisorId
+    ) {
       const response = {
         success: false,
-        error: "Conversation not found",
+        error: "Failed to update",
       };
 
       return res.status(400).send(response);
     }
-  } catch (error) {
-    console.error("DB error: ", error);
 
-    return res.status(500).send({
-      success: false,
-      error: "Database operation failed",
-    });
-  }
-
-  const updatedConversation = await Conversation.findOneAndUpdate(
-    {
-      _id: conversationId,
-    },
-    {
-      agentId: agentId,
-    },
-  );
-
-  if (
-    !updatedConversation ||
-    !updatedConversation.agentId ||
-    !updatedConversation.supervisorId
-  ) {
-    const response = {
-      success: false,
-      error: "Failed to update",
+    const responseData = {
+      conversationId: updatedConversation.id.toString(),
+      agentId: updatedConversation.agentId,
+      supervisorId: updatedConversation.supervisorId,
     };
 
-    return res.status(400).send(response);
+    const response = {
+      success: true,
+      data: responseData,
+    };
+
+    return res.send(response);
+  } else {
+    const response = {
+      success: false,
+      error: "Unauthorized, token missing or invalid",
+    };
+
+    res.status(403).json(response);
   }
-
-  const responseData = {
-    conversationId: updatedConversation.id.toString(),
-    agentId: updatedConversation.agentId,
-    supervisorId: updatedConversation.supervisorId,
-  };
-
-  const response = {
-    success: true,
-    data: responseData,
-  };
-
-  return res.send(response);
 });
 
 app.get("/conversations/:id", async (req, res) => {
+  // Q: How to get the role of the user here ?
+  // Get the user info from the Autherization Bearer Token
+  const authHeader = req.headers.authorization;
+
+  if (!authHeader) {
+    const response: MeResponse = {
+      success: false,
+      error: "Unauthorized, token missing or invalid",
+    };
+
+    res.status(401).send(response);
+    return;
+  }
+
+  if (!secret) {
+    throw new Error("SECRET_KEY missing");
+  }
+
+  const token = authHeader.split(" ")[1];
+  let decoded_jwt: jwt.JwtPayload;
+
+  if (!token) {
+    const response: MeResponse = {
+      success: false,
+      error: "Unauthorized, token missing or invalid",
+    };
+
+    return res.status(401).send(response);
+  }
+
+  try {
+    const decoded = jwt.verify(token, secret);
+
+    if (typeof decoded === "string") {
+      throw new Error("Invalid token payload");
+    }
+
+    decoded_jwt = decoded;
+  } catch (error) {
+    return res.status(401).send("Invalid or expired token.");
+  }
+
+  const payload = decoded_jwt as AuthTokenPayload;
+
+  if (!payload) {
+    return res.status(401).send("Invalid or expired token.");
+  }
+
   const obj = req.params;
   const conversationId = obj.id;
 
-  const conversation = await Conversation.findOne({
-    _id: conversationId,
-  });
+  const userId = payload.userId;
+  const role = payload.role;
 
-  res.send(conversation);
+  const getField = (role: Role) => {
+    const field =
+      role === "supervisor"
+        ? "supervisorId"
+        : role === "agent"
+          ? "agentId"
+          : role === "admin"
+            ? "adminId"
+            : "candidateId";
+
+    return field;
+  };
+
+  if (role === "admin") {
+    const conversation = await Conversation.findOne({
+      _id: conversationId,
+    });
+
+    if (conversation) {
+      res.send(conversation);
+    } else {
+      res.send([]);
+    }
+  } else {
+    const conversation = await Conversation.findOne({
+      _id: conversationId,
+      [getField(role)]: userId,
+    });
+
+    if (conversation) {
+      res.send(conversation);
+    } else {
+      res.send([]);
+    }
+  }
 });
 
 app.get("/conversations/:id/close", async (req, res) => {
   const obj = req.params;
   const conversationId = obj.id;
+
+  const authHeader = req.headers.authorization;
+
+  if (!authHeader) {
+    const response: MeResponse = {
+      success: false,
+      error: "Unauthorized, token missing or invalid",
+    };
+
+    res.status(401).send(response);
+    return;
+  }
+
+  if (!secret) {
+    throw new Error("SECRET_KEY missing");
+  }
+
+  const token = authHeader.split(" ")[1];
+  let decoded_jwt: jwt.JwtPayload;
+
+  if (!token) {
+    const response: MeResponse = {
+      success: false,
+      error: "Unauthorized, token missing or invalid",
+    };
+
+    return res.status(401).send(response);
+  }
+
+  try {
+    const decoded = jwt.verify(token, secret);
+
+    if (typeof decoded === "string") {
+      throw new Error("Invalid token payload");
+    }
+
+    decoded_jwt = decoded;
+  } catch (error) {
+    return res.status(401).send("Invalid or expired token.");
+  }
+
+  const payload = decoded_jwt as AuthTokenPayload;
+
+  if (!payload) {
+    return res.status(401).send("Invalid or expired token.");
+  }
+
+  const role = payload.role;
 
   // TODO:
   // NOTE: Admin and supervisor only
@@ -651,13 +849,41 @@ app.get("/conversations/:id/close", async (req, res) => {
   // - Conversation status must be "open" before closing return 400 if status mismatch
   // - This is the case if agent didn't join the chat
 
+  console.log("role: ", role);
+  console.log("Allowed roles: ", "ADMIN & SUPERVISOR");
+
+  if (role !== "admin" && role !== "supervisor") {
+    const response = {
+      success: false,
+      error: "Forbidden, insufficient permissions",
+    };
+
+    return res.status(403).json(response);
+  }
+
   try {
+    const conversation = await Conversation.findOne({
+      _id: conversationId,
+    });
+
+    if (conversation?.status === "closed") {
+      const response = {
+        success: false,
+        error: "Conversation already closed",
+      };
+
+      return res.status(400).json(response);
+    }
+
     const updatedConversation = await Conversation.findOneAndUpdate(
       {
         _id: conversationId,
       },
       {
         status: "closed",
+      },
+      {
+        new: true,
       },
     );
 
@@ -674,18 +900,75 @@ app.get("/conversations/:id/close", async (req, res) => {
       },
     };
 
-    res.status(200).json(response);
+    return res.status(200).json(response);
   } catch (error) {
     const response = {
       success: false,
       error: "Failed to close the conversation",
     };
 
-    res.send(response);
+    return res.send(response);
   }
 });
 
 app.get("/admin/analytics", async (req, res) => {
+  const authHeader = req.headers.authorization;
+
+  if (!authHeader) {
+    const response: MeResponse = {
+      success: false,
+      error: "Unauthorized, token missing or invalid",
+    };
+
+    res.status(401).send(response);
+    return;
+  }
+
+  if (!secret) {
+    throw new Error("SECRET_KEY missing");
+  }
+
+  const token = authHeader.split(" ")[1];
+  let decoded_jwt: jwt.JwtPayload;
+
+  if (!token) {
+    const response: MeResponse = {
+      success: false,
+      error: "Unauthorized, token missing or invalid",
+    };
+
+    return res.status(401).send(response);
+  }
+
+  try {
+    const decoded = jwt.verify(token, secret);
+
+    if (typeof decoded === "string") {
+      throw new Error("Invalid token payload");
+    }
+
+    decoded_jwt = decoded;
+  } catch (error) {
+    return res.status(401).send("Invalid or expired token.");
+  }
+
+  const payload = decoded_jwt as AuthTokenPayload;
+
+  if (!payload) {
+    return res.status(401).send("Invalid or expired token.");
+  }
+
+  const role = payload.role;
+
+  if (role !== "admin") {
+    const response = {
+      success: false,
+      error: "Forbidden, insufficient permissions",
+    };
+
+    return res.status(403).json(response);
+  }
+
   const superVisors = await User.find({
     role: "supervisor",
   });
