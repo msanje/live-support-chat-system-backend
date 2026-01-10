@@ -1,4 +1,4 @@
-import express from "express";
+import express, { response } from "express";
 import "dotenv/config";
 import jwt from "jsonwebtoken";
 import { LoginZodSchema, SignupZodSchema } from "./types/zodTypes";
@@ -11,6 +11,7 @@ import {
   LoginResponse,
   MeData,
   MeResponse,
+  Role,
   SignupResponse,
 } from "./types/http/response";
 import { LoginRequestBody, SignUpRequestBody } from "./types/http/request";
@@ -21,6 +22,7 @@ import { WebSocketServer, WebSocket } from "ws";
 import { parse } from "url";
 import { ConversationMsgs } from "./types/conversationMessage";
 import { handleMessage } from "./handler/handleMessage";
+import { object } from "zod";
 
 interface AuthTokenPayload extends jwt.JwtPayload {
   exp: number;
@@ -116,9 +118,11 @@ wss.on("connection", async (ws: WebSocket, req) => {
         ? "agentId"
         : "candidateId";
 
-  const conversations = await Conversation.find({
-    [field]: userId,
-  });
+  // const conversations = await Conversation.find({
+  //   [field]: userId,
+  // });
+
+  const conversations = await Conversation.find({});
 
   // rooms this socket has joined
   ws.rooms = new Set();
@@ -140,17 +144,179 @@ wss.on("connection", async (ws: WebSocket, req) => {
       return;
     }
 
-    if (event.type === "JOIN_CONVERSATION") {
-      // Q: What's supposed to be happening here and how ?
-      // VERIFY: Can i reuse msg from above here ?
-
+    // NOTE: JOIN_CONVERSATION Works for now
+    if (msg.event === "JOIN_CONVERSATION") {
       if (role === "candidate") {
-        const userId = ws.user.userId;
+        const candidateId = ws.user.userId;
+        const conversationId = msg.data.conversationId;
+
+        // VERIFY: Which one is the right method.
+        // NOTE: Each candidate can only hold one (active/assigned) conversation
+        const conversation = await Conversation.findOne({
+          candidateId: candidateId,
+        });
+
+        console.log("conversation: ", conversation);
+
+        if (
+          conversation !== null &&
+          conversation !== undefined &&
+          conversation[field] !== null &&
+          conversation[field] !== undefined
+        ) {
+          if (conversation) {
+            const key = `conversation:${conversationId.toString()}`;
+
+            // create room if not exists
+            rooms[key] ??= new Set();
+            rooms[key].add(ws);
+
+            console.log("BEFORE rooms: ", rooms);
+
+            rooms[key]?.forEach((socket) => {
+              socket.send(JSON.stringify(msg));
+            });
+
+            console.log("AFTER rooms: ", rooms);
+
+            conversationMessages[conversation._id.toString()]?.push(msg);
+
+            const response = {
+              event: "JOINED_CONVERSATION",
+              data: {
+                conversationId: conversationId,
+                status: "assigned",
+              },
+            };
+
+            ws.send(JSON.stringify(response));
+          } else {
+            const errorMsg = {
+              event: "ERROR",
+              data: {
+                message: "Not allowed to access this conversation",
+              },
+            };
+
+            ws.send(JSON.stringify(errorMsg));
+          }
+        }
+      } else if (role === "agent") {
+        const agentId = ws.user.userId;
         const conversationId = msg.data.conversationId;
 
         const conversation = conversations.find(
           (conv) => conv._id.toString() === conversationId,
         );
+
+        console.log("conversation: ", conversation);
+
+        const assigned = conversation?.agentId?.toString() === agentId;
+
+        console.log(conversation?.agentId?.toString());
+        console.log(agentId);
+
+        console.log("assigned: ", assigned);
+
+        if (assigned) {
+          const updatedConversation = await Conversation.findOneAndUpdate(
+            {
+              _id: conversationId,
+            },
+            {
+              status: "assigned",
+            },
+            { new: true },
+          );
+
+          if (!updatedConversation) {
+            const errorMsg = {
+              event: "ERROR",
+              data: {
+                message: "Status update failed",
+              },
+            };
+
+            ws.send(JSON.stringify(errorMsg));
+            return;
+          }
+
+          const response = {
+            event: "JOINED_CONVERSATION",
+            data: {
+              conversationId: updatedConversation._id.toString(),
+              status: updatedConversation.status,
+            },
+          };
+
+          ws.send(JSON.stringify(response));
+        } else {
+          const errorMsg = {
+            event: "ERROR",
+            message: "Not allowed to access this conversation",
+            data: {},
+          };
+
+          ws.send(JSON.stringify(errorMsg));
+        }
+      } else {
+        const errorMsg = {
+          success: false,
+          error: "Forbidden, insufficient permissions",
+        };
+
+        ws.send(JSON.stringify(errorMsg));
+      }
+    } else if (msg.event === "SEND_MESSAGE") {
+      if (role === "candidate") {
+        const candidateId = ws.user.userId;
+        const conversationId = msg.data.conversationId;
+        const content = msg.data.content;
+
+        const [socket] = Object.values(rooms)[0]!;
+        // Object.values(rooms).map((room) => {
+        //   // console.log("room: ", room);
+        //   // console.log("typeof room: ", typeof room);
+        //   // console.log("room instance of Set: ", room instanceof Set);
+        //
+        //   // const [socket] = room;
+        //   // candidate is only going to have room
+        //   // const socket = [...room][0];
+        //   [socket] = room;
+        //
+        //   console.log(
+        //     "socket instance of Websocket: ",
+        //     socket instanceof WebSocket,
+        //   );
+        // });
+
+        if (socket) {
+          // THERE:
+          const message = {
+            senderId: ws.user.userId,
+            senderRole: ws.user.role,
+            content: content,
+            createdAt: new Date().toISOString(),
+          };
+
+          if (message === undefined) {
+            return;
+          }
+
+          // conversationMessages?.push(message);
+        }
+
+        // rooms.map((room) => {
+        //   room[`conversation:${conversationId}`].send(msg);
+        // });
+
+        const conversation = conversations.find(
+          (conv) => conv._id.toString() === conversationId,
+        );
+
+        const key = `conversation:${conversationId.toString()}`;
+
+        // conversationMessages[conversation._id.toString()]?.push(msg);
 
         // Q: Is this conversation the right way to check ownership ?
         if (
@@ -183,51 +349,61 @@ wss.on("connection", async (ws: WebSocket, req) => {
           }
         }
       } else if (role === "agent") {
-        // Verify the agent is assigned to the conversation else error with not allowed messages
         const agentId = ws.user.userId;
         const conversationId = msg.data.conversationId;
+        const content = msg.data.content;
+
+        // Verify socket has joined the room
+
+        console.log("hello from SEND_MESSAGE");
+        // Array of string
+        // keys:  [ 'conversation:6960d70b56ebce8f89f2c160' ]
+        console.log("keys: ", Object.keys(rooms));
+        // values:  [ Set(0) {} ]
+        console.log("values: ", Object.values(rooms));
+
+        // THERE:
+        const message = {
+          senderId: ws.user.userId,
+          senderRole: ws.user.role,
+          content: content,
+          createdAt: new Date().toISOString(),
+        };
+
+        const messageArr = [];
+        messageArr.push(message);
+
+        // rooms.map((room) => {
+        //   room[`conversation:${conversationId}`].send(msg);
+        // });
 
         const conversation = conversations.find(
           (conv) => conv._id.toString() === conversationId,
         );
 
+        const key = `conversation:${conversationId.toString()}`;
+
+        // conversationMessages[conversation._id.toString()]?.push(msg);
+
+        // Q: Is this conversation the right way to check ownership ?
         if (
           conversation !== null &&
           conversation !== undefined &&
-          conversation.agentId !== null &&
-          conversation.agentId !== undefined
+          conversation[field] !== null &&
+          conversation[field] !== undefined
         ) {
-          if (conversation.agentId.toString() === agentId) {
-            const updatedConversation = await Conversation.findOneAndUpdate(
-              {
-                _id: conversationId,
-              },
-              {
-                status: "assigned",
-              },
-            );
+          if (conversation && conversation[field]._id.toString() === userId) {
+            const key = `conversation:${conversationId.toString()}`;
 
-            if (!updatedConversation) {
-              const errorMsg = {
-                event: "ERROR",
-                data: {
-                  message: "Status update failed",
-                },
-              };
+            // create room if not exists
+            rooms[key] ??= new Set();
+            rooms[key].add(ws);
 
-              ws.send(JSON.stringify(errorMsg));
-              return;
-            }
+            rooms[key]?.forEach((socket) => {
+              socket.send(JSON.stringify(msg));
+            });
 
-            const response = {
-              event: "JOINED_CONVERSATION",
-              data: {
-                conversationId: updatedConversation._id.toString(),
-                status: updatedConversation.status,
-              },
-            };
-
-            ws.send(JSON.stringify(response));
+            conversationMessages[conversation._id.toString()]?.push(msg);
           } else {
             const errorMsg = {
               event: "ERROR",
@@ -239,11 +415,6 @@ wss.on("connection", async (ws: WebSocket, req) => {
             ws.send(JSON.stringify(errorMsg));
           }
         }
-
-        // Update conversation status to "assigned" in database
-        // Create room if not exists
-        // Add socket to room
-        // Initialize in-memory message array if not exists
       } else {
         const errorMsg = {
           success: false,
@@ -252,13 +423,11 @@ wss.on("connection", async (ws: WebSocket, req) => {
 
         ws.send(JSON.stringify(errorMsg));
       }
-    } else if (event.type === "SEND_MESSAGE") {
+    } else if (msg.event === "LEAVE_CONVERSATION") {
       // Q: What's supposed to be happening here and how ?
-    } else if (event.type === "LEAVE_CONVERSATION") {
+    } else if (msg.event === "CLOSE_CONVERSATION") {
       // Q: What's supposed to be happening here and how ?
-    } else if (event.type === "CLOSE_CONVERSATION") {
-      // Q: What's supposed to be happening here and how ?
-    } else if (event.type === "NEW_MESSAGE") {
+    } else if (msg.event === "NEW_MESSAGE") {
       // Q: What's supposed to be happening here and how ?
     }
   };
@@ -625,6 +794,7 @@ app.post("/conversations/:id/assign", async (req, res) => {
     return res.status(401).send("Invalid or expired token.");
   }
 
+  const userId = payload.userId;
   const role = payload.role;
 
   const obj = req.params;
@@ -654,6 +824,24 @@ app.post("/conversations/:id/assign", async (req, res) => {
       });
     }
 
+    const agent = await User.findOne({
+      _id: agentId,
+    });
+
+    if (agent?.supervisorId !== userId) {
+      const response = {
+        success: false,
+        error: "Agent doesn't belong to you",
+      };
+
+      // ATHERE:
+      return res.status(403).json(response);
+    }
+
+    // NOTE: The statement from BUSINESS RULES for this endpoint doesn't make sense.
+    // Supervisor can reassign conversations even if already assigned else return 403 with “cannot assign agent”
+    // VERIFY: This is business rule needs to be verified
+    // Where would "cannot assign agent" be used ?
     const updatedConversation = await Conversation.findOneAndUpdate(
       {
         _id: conversationId,
