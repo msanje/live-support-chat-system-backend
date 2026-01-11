@@ -1,4 +1,4 @@
-import express, { response } from "express";
+import express from "express";
 import "dotenv/config";
 import jwt from "jsonwebtoken";
 import { LoginZodSchema, SignupZodSchema } from "./types/zodTypes";
@@ -21,8 +21,8 @@ import http from "http";
 import { WebSocketServer, WebSocket } from "ws";
 import { parse } from "url";
 import { ConversationMsgs, Participant } from "./types/conversationMessage";
-import { handleMessage } from "./handler/handleMessage";
-import { object } from "zod";
+import { app, DB_URL } from "./config/env";
+import { AppWebSocket } from "./types/appWebSocket";
 
 interface AuthTokenPayload extends jwt.JwtPayload {
   exp: number;
@@ -30,9 +30,7 @@ interface AuthTokenPayload extends jwt.JwtPayload {
   iat: number;
 }
 
-const app = express();
 const PORT = 3000;
-export const DB_URL = process.env.MONGODB_URL;
 const secret = process.env.SECRET_KEY;
 const server = http.createServer(app);
 const saltRounds = 10;
@@ -58,7 +56,9 @@ app.get("/", (req, res) => {
 
 const wss = new WebSocketServer({ server });
 
-wss.on("connection", async (ws: WebSocket, req) => {
+wss.on("connection", async (rawWs: WebSocket, req) => {
+  const ws = rawWs as AppWebSocket;
+
   if (!req.url) {
     ws.close(1008, "Missing URL");
     return;
