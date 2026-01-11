@@ -160,6 +160,8 @@ wss.on("connection", async (ws: WebSocket, req) => {
         });
         // const role = ws.user.role;
 
+        console.log("candidate: rooms JOIN_CONVERSATION: ", rooms);
+
         // FIX: Does there need ot be 4 different condition check
         if (
           conversation !== null &&
@@ -170,23 +172,30 @@ wss.on("connection", async (ws: WebSocket, req) => {
           if (conversation) {
             const key = `conversation:${conversationId.toString()}`;
 
-            // create room if not exists
-
-            console.log("candidate rooms[key]: ", rooms[key]);
-
             rooms[key] ??= new Set<Participant>();
-            rooms[key].add({
-              id: crypto.randomUUID(),
-              role,
-              ws,
-            });
 
-            console.log("rooms[key]: ", rooms[key]);
+            const room = rooms[key];
 
-            console.log(
-              "rooms after add JOINED_CONVERSATION for candidate:",
-              rooms,
-            );
+            const participant = [...room].find((p) => p.role === role);
+
+            console.log("participant: ", participant);
+
+            if (!participant) {
+              rooms[key].add({
+                id: crypto.randomUUID(),
+                role,
+                ws,
+              });
+            } else {
+              const errorMsg = {
+                event: "ERROR",
+                data: {
+                  message: "candidate already joined",
+                },
+              };
+
+              return ws.send(JSON.stringify(errorMsg));
+            }
 
             const response = {
               event: "JOINED_CONVERSATION",
@@ -209,6 +218,7 @@ wss.on("connection", async (ws: WebSocket, req) => {
           }
         }
       } else if (role === "agent") {
+        console.log("agents: rooms JOIN_CONVERSATION: ", rooms);
         const agentId = ws.user.userId;
         const conversationId = msg.data.conversationId;
 
@@ -243,18 +253,34 @@ wss.on("connection", async (ws: WebSocket, req) => {
 
           const key = `conversation:${conversationId.toString()}`;
           // create room if not exists
+
           rooms[key] ??= new Set<Participant>();
+
+          const room = rooms[key];
+
+          const participant = [...room].find((p) => p.role === role);
+
+          console.log("participant: ", participant);
+
+          if (!participant) {
+            rooms[key].add({
+              id: crypto.randomUUID(),
+              role,
+              ws,
+            });
+          } else {
+            const errorMsg = {
+              event: "ERROR",
+              data: {
+                message: "agent already joined",
+              },
+            };
+
+            return ws.send(JSON.stringify(errorMsg));
+          }
+
           // add socket to room
           // rooms[key].add(ws);
-          rooms[key].add({
-            id: crypto.randomUUID(),
-            role,
-            ws,
-          });
-
-          console.log("agent rooms[key]: ", rooms[key]);
-
-          console.log("rooms after add JOINED_CONVERSATION for agent:", rooms);
 
           const response = {
             event: "JOINED_CONVERSATION",
@@ -288,8 +314,6 @@ wss.on("connection", async (ws: WebSocket, req) => {
         const conversationId = msg.data.conversationId;
         const content = msg.data.content;
 
-        console.log("rooms: ", rooms);
-
         // Verify socket has joined the room
         const roomId = Object.keys(rooms).find(
           (room) => room === `conversation:${conversationId}`,
@@ -299,10 +323,6 @@ wss.on("connection", async (ws: WebSocket, req) => {
 
         // agent socket to Broadcast message
         const socket = [...room!].find((p) => p.role === "agent");
-
-        console.log("roomId: ", roomId);
-        console.log("room: ", room);
-        console.log("socket: ", socket);
 
         if (socket) {
           const message = {
@@ -341,8 +361,6 @@ wss.on("connection", async (ws: WebSocket, req) => {
         const conversationId = msg.data.conversationId;
         const content = msg.data.content;
 
-        console.log("rooms from agent: ", rooms);
-
         // THERE:
         const message = {
           senderId: ws.user.userId,
@@ -369,8 +387,6 @@ wss.on("connection", async (ws: WebSocket, req) => {
           if (conversation && conversation[field]._id.toString() === userId) {
             const key = `conversation:${conversationId.toString()}`;
 
-            console.log("agent rooms[key]: ", rooms[key]);
-
             // create room if not exists
             rooms[key] ??= new Set<Participant>();
             // rooms[key].add(ws);
@@ -393,11 +409,28 @@ wss.on("connection", async (ws: WebSocket, req) => {
 
                 rooms[key] ??= new Set<Participant>();
 
-                rooms[key].add({
-                  id: crypto.randomUUID(),
-                  role,
-                  ws,
-                });
+                const room = rooms[key];
+
+                const participant = [...room].find((p) => p.role === role);
+
+                console.log("participant: ", participant);
+
+                if (!participant) {
+                  rooms[key].add({
+                    id: crypto.randomUUID(),
+                    role,
+                    ws,
+                  });
+                } else {
+                  const errorMsg = {
+                    event: "ERROR",
+                    data: {
+                      message: "Agent already joined",
+                    },
+                  };
+
+                  ws.send(JSON.stringify(errorMsg));
+                }
 
                 rooms[key]?.forEach((socket) => {
                   if (socket.role !== "agent") {
