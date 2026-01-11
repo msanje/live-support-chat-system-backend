@@ -361,96 +361,44 @@ wss.on("connection", async (ws: WebSocket, req) => {
         const conversationId = msg.data.conversationId;
         const content = msg.data.content;
 
-        // THERE:
-        const message = {
-          senderId: ws.user.userId,
-          senderRole: ws.user.role as "agent" | "candidate",
-          content: content,
-          createdAt: new Date().toISOString(),
-        };
-
-        const conversation = conversations.find(
-          (conv) => conv._id.toString() === conversationId,
+        const roomId = Object.keys(rooms).find(
+          (room) => room === `conversation:${conversationId}`,
         );
 
-        const key = `conversation:${conversationId.toString()}`;
+        const room = rooms[roomId!];
 
-        // conversationMessages[conversation._id.toString()]?.push(msg);
+        const socket = [...room!].find((p) => p.role === "candidate");
 
-        // Q: Is this conversation the right way to check ownership ?
-        if (
-          conversation !== null &&
-          conversation !== undefined &&
-          conversation[field] !== null &&
-          conversation[field] !== undefined
-        ) {
-          if (conversation && conversation[field]._id.toString() === userId) {
-            const key = `conversation:${conversationId.toString()}`;
+        if (socket) {
+          const message = {
+            senderId: ws.user.userId,
+            senderRole: ws.user.role as "agent" | "candidate",
+            content: content,
+            createdAt: new Date().toISOString(),
+          };
 
-            // create room if not exists
-            rooms[key] ??= new Set<Participant>();
-            // rooms[key].add(ws);
-            // if room already contains
-            rooms[key].forEach((socket) => {
-              // if room already contains
-              if (socket.role === "agent") {
-                // const errorMsg = {
-                //   success: false,
-                //   error: "Agent already already exists",
-                // };
-                //
-                // ws.send(JSON.stringify(errorMsg));
+          conversationMessages[conversationId] = [];
+          conversationMessages[conversationId]?.push(message);
 
-                if (socket.role !== "agent") {
-                  socket.ws.send(JSON.stringify(message));
-                }
-              } else {
-                const key = `conversation:${conversationId.toString()}`;
+          const response = {
+            event: "NEW_MESSAGE",
+            data: {
+              conversationId,
+              ...message,
+            },
+          };
 
-                rooms[key] ??= new Set<Participant>();
+          socket.ws.send(JSON.stringify(response));
+        } else {
+          const message = {
+            senderId: ws.user.userId,
+            senderRole: ws.user.role as "candidate" | "agent",
+            content: content,
+            createdAt: new Date().toISOString(),
+          };
 
-                const room = rooms[key];
-
-                const participant = [...room].find((p) => p.role === role);
-
-                console.log("participant: ", participant);
-
-                if (!participant) {
-                  rooms[key].add({
-                    id: crypto.randomUUID(),
-                    role,
-                    ws,
-                  });
-                } else {
-                  const errorMsg = {
-                    event: "ERROR",
-                    data: {
-                      message: "Agent already joined",
-                    },
-                  };
-
-                  ws.send(JSON.stringify(errorMsg));
-                }
-
-                rooms[key]?.forEach((socket) => {
-                  if (socket.role !== "agent") {
-                    socket.ws.send(JSON.stringify(message));
-                  }
-                });
-              }
-
-              conversationMessages[conversation._id.toString()]?.push(message);
-            });
-          } else {
-            const errorMsg = {
-              event: "ERROR",
-              data: {
-                message: "Not allowed to access this conversation",
-              },
-            };
-
-            ws.send(JSON.stringify(errorMsg));
-          }
+          conversationMessages[conversationId] = [];
+          conversationMessages[conversationId]?.push(message);
         }
       } else {
         const errorMsg = {
