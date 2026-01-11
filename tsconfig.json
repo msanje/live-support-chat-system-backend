@@ -47,4 +47,5 @@
     "allowSyntheticDefaultImports": true,
     "moduleResolution": "Node16"
       },
+  "include": ["src", "tests"]
 }

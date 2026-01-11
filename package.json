@@ -4,16 +4,19 @@
   "main": "index.js",
   "scripts": {
     "dev": "nodemon --watch src --ext ts --exec ts-node src/main.ts",
-    "build": "tsc",
-    "start": "tsc && node dist/main.js"
+    "build": "tsc -p tsconfig.build.json",
+    "start": "pnpm build && node dist/main.js",
+    "test": "vitest"
   },
   "keywords": [],
   "author": "",
   "license": "ISC",
   "description": "",
   "devDependencies": {
+    "@types/node": "^25.0.6",
     "nodemon": "^3.1.11",
     "ts-node": "^10.9.2",
+    "vitest": "^4.0.16",
     "zod": "^4.3.5"
   },
   "dependencies": {
