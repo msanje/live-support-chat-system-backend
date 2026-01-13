@@ -2,7 +2,6 @@ import * as z from "zod";
 
 const Role = z.enum(["admin", "agent", "candidate", "supervisor"]);
 
-// VERIFY: Whether the updated zodSchema works fine
 const BaseUserSchema = z.object({
   name: z.string(),
   email: z.string().email(),
