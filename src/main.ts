@@ -1368,6 +1368,6 @@ app.get("/admin/analytics", async (req, res) => {
   res.json(response);
 });
 
-server.listen(PORT, () => {
+app.listen(PORT, () => {
   console.log(`Server listening on port ${PORT}`);
 });
