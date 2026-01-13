@@ -50,8 +50,13 @@ if (!DB_URL) {
 
 connectToDB();
 
+console.log("HIIIIIIIIIIIIIIII");
+
 app.get("/", (req, res) => {
-  res.send("Hello HTTP");
+  console.log("auth routes mounted");
+  console.log("HIIIIIIIIIIIIIIII");
+
+  return res.status(200).send("Hello HTTP");
 });
 
 const wss = new WebSocketServer({ server });
@@ -160,8 +165,6 @@ wss.on("connection", async (rawWs: WebSocket, req) => {
         });
         // const role = ws.user.role;
 
-        console.log("candidate: rooms JOIN_CONVERSATION: ", rooms);
-
         // FIX: Does there need ot be 4 different condition check
         if (
           conversation !== null &&
@@ -177,8 +180,6 @@ wss.on("connection", async (rawWs: WebSocket, req) => {
             const room = rooms[key];
 
             const participant = [...room].find((p) => p.role === role);
-
-            console.log("participant: ", participant);
 
             if (!participant) {
               rooms[key].add({
@@ -218,7 +219,6 @@ wss.on("connection", async (rawWs: WebSocket, req) => {
           }
         }
       } else if (role === "agent") {
-        console.log("agents: rooms JOIN_CONVERSATION: ", rooms);
         const agentId = ws.user.userId;
         const conversationId = msg.data.conversationId;
 
@@ -259,8 +259,6 @@ wss.on("connection", async (rawWs: WebSocket, req) => {
           const room = rooms[key];
 
           const participant = [...room].find((p) => p.role === role);
-
-          console.log("participant: ", participant);
 
           if (!participant) {
             rooms[key].add({
@@ -308,7 +306,11 @@ wss.on("connection", async (rawWs: WebSocket, req) => {
 
         ws.send(JSON.stringify(errorMsg));
       }
+
+      // FIX: Candidate message not reaching agent
     } else if (msg.event === "SEND_MESSAGE") {
+      console.log("hello world");
+
       if (role === "candidate") {
         const candidateId = ws.user.userId;
         const conversationId = msg.data.conversationId;
@@ -320,6 +322,11 @@ wss.on("connection", async (rawWs: WebSocket, req) => {
         );
 
         const room = rooms[roomId!];
+        console.log("room: ", room);
+
+        if (room === undefined) {
+          console.log("room is undefined");
+        }
 
         // agent socket to Broadcast message
         const socket = [...room!].find((p) => p.role === "agent");
@@ -408,9 +415,170 @@ wss.on("connection", async (rawWs: WebSocket, req) => {
 
         ws.send(JSON.stringify(errorMsg));
       }
+      // TODO: Complete this
     } else if (msg.event === "LEAVE_CONVERSATION") {
       // Q: What's supposed to be happening here and how ?
+      if (role === "candidate" || role === "agent") {
+        const candidateId = ws.user.userId;
+        const conversationId = msg.data.conversationId;
+
+        // Remove socket from room
+        const roomId = Object.keys(rooms).find(
+          (room) => room === `conversation:${conversationId}`,
+        );
+        const room = rooms[roomId!];
+
+        // this works
+        for (const item of room!) {
+          if (item.role === role) {
+            room?.delete(item);
+            break;
+          }
+        }
+
+        // FIX: ws.rooms doesn't contain anything
+        // How and where was this supposed to get filled up ?
+
+        // TODO:
+        // Remove room from 'ws.room'
+        for (const item of ws.rooms!) {
+          // if (item.role === role) {
+          //   room?.delete(item);
+          //   break;
+          // }
+        }
+
+        // Delete room if empty
+        for (const item of room!) {
+          // TODO: Check if empty
+          if (item) {
+            room?.delete(item);
+          }
+        }
+
+        const response = {
+          event: "LEFT_CONVERSATION",
+          data: {
+            conversationId: conversationId,
+          },
+        };
+
+        ws.send(JSON.stringify(response));
+      } else {
+        const errorMsg = {
+          success: false,
+          error: "Forbidden, insufficient permissions",
+        };
+
+        ws.send(JSON.stringify(errorMsg));
+      }
     } else if (msg.event === "CLOSE_CONVERSATION") {
+      if (role === "agent") {
+        const agentId = ws.user.userId;
+        const conversationId = msg.data.conversationId;
+
+        const conversation = await Conversation.findOne({
+          _id: conversationId,
+        });
+
+        // TODO:
+        const assigned = conversation!.agentId?.toString() === agentId;
+
+        console.log("conversation: ", conversation);
+
+        if (!conversation) {
+          const errorMsg = {
+            success: "ERROR",
+            data: {
+              message: "Conversation not found",
+            },
+          };
+
+          return ws.send(JSON.stringify(errorMsg));
+        }
+
+        if (assigned) {
+          if (conversation.status === "assigned") {
+            // ATHERE:
+            console.log("all conversationMessages: ", conversationMessages);
+
+            for (const item in conversationMessages) {
+              conversationMessages[item]?.map((conv) => {
+                console.log("stored conv: ", conv);
+              });
+            }
+          } else if (conversation.status === "open") {
+            console.log("conversation.status: ", conversation.status);
+
+            const errorMsg = {
+              event: "ERROR",
+              data: {
+                message: "Conversation not yet assigned HHHH",
+              },
+            };
+
+            ws.send(JSON.stringify(errorMsg));
+          } else if (conversation.status === "closed") {
+            const errorMsg = {
+              event: "ERROR",
+              data: {
+                message: "Conversation already closed",
+              },
+            };
+
+            ws.send(JSON.stringify(errorMsg));
+          }
+        } else {
+          const errorMsg = {
+            event: "ERROR",
+            data: {
+              message: "Not allowed to access this conversation",
+            },
+          };
+
+          ws.send(JSON.stringify(errorMsg));
+        }
+
+        // TODO:
+        const assignedStatus = "open";
+
+        if (assignedStatus === "open") {
+          const errorMsg = {
+            event: "ERROR",
+            data: {
+              message: "Conversation not yet assigned",
+            },
+          };
+
+          ws.send(JSON.stringify(errorMsg));
+        } else if (assignedStatus === "closed") {
+          const errorMsg = {
+            event: "ERROR",
+            data: {
+              message: "Conversation already closed",
+            },
+          };
+
+          ws.send(JSON.stringify(errorMsg));
+        }
+      } else {
+        const errorMsg = {
+          success: false,
+          error: "Forbidden, insufficient permissions",
+        };
+
+        ws.send(JSON.stringify(errorMsg));
+      }
+
+      // ATHERE:
+
+      // TODO: Save all in-memory message to MongoDB (bulk insert)
+      // Update Conversation status to "closed" in database
+      // Broadcast closure to all sockets in room (excluding sender)
+      // Remove all sockets from room
+      // Delete room from memory
+      // Delete in-memory messages for this conversation
+
       // Q: What's supposed to be happening here and how ?
     } else if (msg.event === "NEW_MESSAGE") {
       // Q: What's supposed to be happening here and how ?
@@ -546,8 +714,12 @@ app.post("/auth/signup", async (req, res) => {
 
 app.post("/auth/login", async (req, res) => {
   const body: LoginRequestBody = await req.body;
+  console.log("body: ", body);
 
   const { email, password } = body;
+
+  console.log("email: ", email);
+  console.log("password: ", password);
 
   if (!email || !password) {
     throw new Error("email, password or role doesn't exist");
@@ -730,6 +902,8 @@ app.post("/conversations", async (req, res) => {
   }
 });
 
+// assign route
+// Supervisor only
 app.post("/conversations/:id/assign", async (req, res) => {
   const authHeader = req.headers.authorization;
 
@@ -811,7 +985,7 @@ app.post("/conversations/:id/assign", async (req, res) => {
       _id: agentId,
     });
 
-    if (agent?.supervisorId !== userId) {
+    if (agent?.supervisorId?.toString() !== userId) {
       const response = {
         success: false,
         error: "Agent doesn't belong to you",
