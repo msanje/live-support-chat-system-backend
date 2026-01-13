@@ -1,4 +1,3 @@
-import express from "express";
 import "dotenv/config";
 import jwt from "jsonwebtoken";
 import { LoginZodSchema, SignupZodSchema } from "./types/zodTypes";
@@ -21,8 +20,9 @@ import http from "http";
 import { WebSocketServer, WebSocket } from "ws";
 import { parse } from "url";
 import { ConversationMsgs, Participant } from "./types/conversationMessage";
-import { app, DB_URL } from "./config/env";
+import { DB_URL } from "./config/env";
 import { AppWebSocket } from "./types/appWebSocket";
+import express, { type Application } from "express";
 
 interface AuthTokenPayload extends jwt.JwtPayload {
   exp: number;
@@ -30,12 +30,20 @@ interface AuthTokenPayload extends jwt.JwtPayload {
   iat: number;
 }
 
+export const app: Application = express();
 const PORT = 3000;
 const secret = process.env.SECRET_KEY;
 const server = http.createServer(app);
 const saltRounds = 10;
 
 app.use(express.json());
+app.use((req, _res, next) => {
+  // console.log("REQUEST:", req.method, req.path);
+  console.log("**************************");
+  console.log("REACHES THE SERVER");
+  console.log("**************************");
+  next();
+});
 
 // const rooms: Record<string, Set<WebSocket>> = {};
 const rooms: Record<string, Set<Participant>> = {};
@@ -50,11 +58,8 @@ if (!DB_URL) {
 
 connectToDB();
 
-console.log("HIIIIIIIIIIIIIIII");
-
 app.get("/", (req, res) => {
   console.log("auth routes mounted");
-  console.log("HIIIIIIIIIIIIIIII");
 
   return res.status(200).send("Hello HTTP");
 });
