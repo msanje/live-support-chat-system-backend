@@ -2,117 +2,129 @@ import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import request from "supertest";
 import { app } from "../../src/main.ts";
 import { deleteUser } from "../../src/db.ts";
+import { User } from "../../src/schema/mongoose.ts";
 
-describe("Authentication. Signup and Login works", async () => {
-  describe("Admin", () => {
-    beforeAll(async () => {
-      const res = await request(app).post("/auth/signup").send({
-        name: "admin_test",
-        email: "admin_test@example.com",
-        password: "password",
-        role: "admin",
-      });
+describe("Authentication. Signup and Login works", () => {
+  let supervisorId: string;
 
-      expect(res.status).toBe(201);
-    });
-
-    const loginUser = {
+  beforeAll(async () => {
+    const res = await request(app).post("/auth/signup").send({
+      name: "admin_test",
       email: "admin_test@example.com",
       password: "password",
-    };
-
-    it("POST /auth/login should work", async () => {
-      const res = await request(app).post("/auth/login").send(loginUser);
-
-      expect(res.status).toBe(200);
+      role: "admin",
     });
-
-    afterAll(async () => {
-      await deleteUser(loginUser.email);
-    });
+    if (res.status !== 201) {
+      throw new Error("Admin setup failed");
+    }
   });
 
-  describe("Supervisor", () => {
-    beforeAll(async () => {
-      const res = await request(app).post("/auth/signup").send({
-        name: "supervisor_test",
-        email: "supervisor_test@example.com",
-        password: "password",
-        role: "supervisor",
-      });
+  const adminLoginUser = {
+    email: "admin_test@example.com",
+    password: "password",
+  };
 
-      expect(res.status).toBe(201);
-    });
+  it("POST /auth/login should work", async () => {
+    const res = await request(app).post("/auth/login").send(adminLoginUser);
 
-    const loginUser = {
+    expect(res.status).toBe(200);
+  });
+
+  afterAll(async () => {
+    await deleteUser(adminLoginUser.email);
+  });
+
+  beforeAll(async () => {
+    const res = await request(app).post("/auth/signup").send({
+      name: "supervisor_test",
       email: "supervisor_test@example.com",
       password: "password",
-    };
-
-    it("POST /auth/login should work", async () => {
-      const res = await request(app).post("/auth/login").send(loginUser);
-
-      expect(res.status).toBe(200);
+      role: "supervisor",
     });
 
-    afterAll(async () => {
-      await deleteUser(loginUser.email);
-    });
+    supervisorId = res.body.data._id;
+
+    if (res.status !== 201) {
+      throw new Error("Supervisor setup failed");
+    }
   });
 
-  describe("Agent", () => {
-    beforeAll(async () => {
-      const res = await request(app).post("/auth/signup").send({
-        name: "agent_test",
-        email: "agent_test@example.com",
-        password: "password",
-        role: "agent",
-      });
+  const supervisorLoginUser = {
+    email: "supervisor_test@example.com",
+    password: "password",
+  };
 
-      expect(res.status).toBe(201);
-    });
+  it("POST /auth/login should work", async () => {
+    const res = await request(app)
+      .post("/auth/login")
+      .send(supervisorLoginUser);
 
-    const loginUser = {
+    expect(res.status).toBe(200);
+  });
+
+  // NOTE: Can't run this test alone. Because we need supervisorId
+  beforeAll(async () => {
+    const res = await request(app).post("/auth/signup").send({
+      name: "agent_test",
       email: "agent_test@example.com",
       password: "password",
-    };
-
-    it("POST /auth/login should work", async () => {
-      const res = await request(app).post("/auth/login").send(loginUser);
-
-      expect(res.status).toBe(200);
+      role: "agent",
+      supervisorId: supervisorId,
     });
 
-    afterAll(async () => {
-      await deleteUser(loginUser.email);
-    });
+    if (res.status !== 201) {
+      throw new Error("Agent setup failed");
+    }
   });
 
-  describe("Candidate", () => {
-    beforeAll(async () => {
-      const res = await request(app).post("/auth/signup").send({
-        name: "candidate_test",
-        email: "candidate_test@example.com",
-        password: "password",
-        role: "candidate",
-      });
+  const agentLoginUser = {
+    email: "agent_test@example.com",
+    password: "password",
+  };
 
-      expect(res.status).toBe(201);
+  it("POST /auth/login should work", async () => {
+    const res = await request(app).post("/auth/login").send(agentLoginUser);
+
+    expect(res.status).toBe(200);
+  });
+
+  afterAll(async () => {
+    await deleteUser(agentLoginUser.email);
+  });
+
+  afterAll(async () => {
+    const supervisor = await User.findOne({
+      _id: supervisorId,
     });
 
-    const loginUser = {
+    await deleteUser(supervisor!.email);
+  });
+
+  beforeAll(async () => {
+    const res = await request(app).post("/auth/signup").send({
+      name: "candidate_test",
       email: "candidate_test@example.com",
       password: "password",
-    };
-
-    it("POST /auth/login should work", async () => {
-      const res = await request(app).post("/auth/login").send(loginUser);
-
-      expect(res.status).toBe(200);
+      role: "candidate",
     });
 
-    afterAll(async () => {
-      await deleteUser(loginUser.email);
-    });
+    if (res.status !== 201) {
+      throw new Error("Candidate setup failed");
+    }
+  });
+
+  const candidateLoginUser = {
+    email: "candidate_test@example.com",
+    password: "password",
+  };
+
+  it("POST /auth/login should work", async () => {
+    const res = await request(app).post("/auth/login").send(candidateLoginUser);
+
+    expect(res.status).toBe(200);
+  });
+
+  afterAll(async () => {
+    await deleteUser(candidateLoginUser.email);
   });
 });
