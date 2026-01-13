@@ -37,13 +37,6 @@ const server = http.createServer(app);
 const saltRounds = 10;
 
 app.use(express.json());
-app.use((req, _res, next) => {
-  // console.log("REQUEST:", req.method, req.path);
-  console.log("**************************");
-  console.log("REACHES THE SERVER");
-  console.log("**************************");
-  next();
-});
 
 // const rooms: Record<string, Set<WebSocket>> = {};
 const rooms: Record<string, Set<Participant>> = {};
@@ -705,7 +698,7 @@ app.post("/auth/signup", async (req, res) => {
       },
     };
 
-    res.json(response);
+    res.status(201).json(response);
   } catch (error) {
     console.error("DB error: ", error);
 
@@ -719,15 +712,16 @@ app.post("/auth/signup", async (req, res) => {
 
 app.post("/auth/login", async (req, res) => {
   const body: LoginRequestBody = await req.body;
-  console.log("body: ", body);
 
   const { email, password } = body;
 
-  console.log("email: ", email);
-  console.log("password: ", password);
-
   if (!email || !password) {
-    throw new Error("email, password or role doesn't exist");
+    const response: LoginResponse = {
+      success: false,
+      error: "email, password or role doesn't exist",
+    };
+
+    return res.status(400).json(response);
   }
 
   try {
@@ -769,7 +763,7 @@ app.post("/auth/login", async (req, res) => {
   };
 
   if (result) {
-    res.json(response);
+    res.status(200).json(response);
   } else {
     res.status(404).send("User not round");
   }
