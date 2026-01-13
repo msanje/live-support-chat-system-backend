@@ -892,7 +892,7 @@ app.post("/conversations", async (req, res) => {
       data: conversationData,
     };
 
-    res.send(response);
+    res.status(201).send(response);
   } else {
     return res.status(409).send({
       success: false,

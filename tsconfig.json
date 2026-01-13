@@ -48,5 +48,5 @@
     "moduleResolution": "Node16"
       },
   "include": ["src", "types"],
-  "exclude": ["src/scripts", "tests"]
+  "exclude": ["src/scripts", "tests", "node_modules", "dist", "build", ".next", ".turbo"]
 }
